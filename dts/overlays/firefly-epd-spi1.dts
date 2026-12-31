@@ -1,0 +1,14 @@
+/dts-v1/;
+/plugin/;
+&spi1 {
+    status = "okay";
+    pinctrl-names = "default";
+    pinctrl-0 = <&spi1_clk &spi1_tx>;
+    #address-cells = <1>;
+    #size-cells = <0>;
+    display@0 {
+        compatible = "gooddisplay,gdey075z08";
+        reg = <0>;
+        spi-max-frequency = <1000000>;
+    };
+};

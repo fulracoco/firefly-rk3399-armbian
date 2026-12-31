@@ -1,0 +1,24 @@
+/dts-v1/;
+/plugin/;
+
+/* Only for the original board and verified regulator layout.
+ * Symbol names refer to the unmodified board DTB.
+ * LDO1 supplies DVP, LDO7 supplies the codec.
+ */
+&vcca1v8_codec {
+    regulator-name = "vcc1v8_dvp";
+};
+
+&vcca0v9_hdmi {
+    regulator-name = "vcca1v8_codec";
+    regulator-min-microvolt = <1800000>;
+    regulator-max-microvolt = <1800000>;
+};
+
+&{/syscon@ff770000/io-domains} {
+    audio-supply = <&vcca0v9_hdmi>;
+};
+
+&{/hdmi@ff940000} {
+    avdd-0v9-supply = <&vcca_0v9>;
+};

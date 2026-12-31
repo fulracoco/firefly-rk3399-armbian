@@ -1,0 +1,2 @@
+obj-m := snd-soc-rt5640.o
+snd-soc-rt5640-y := rt5640.o

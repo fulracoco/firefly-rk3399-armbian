@@ -1,0 +1,5 @@
+[Unit]
+Description=Apply Bluetooth playback output
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl restart bluealsa-aplay.service

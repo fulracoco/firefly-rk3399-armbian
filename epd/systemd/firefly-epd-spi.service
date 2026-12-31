@@ -1,0 +1,7 @@
+[Unit]
+Description=Bind Firefly EPD SPI1 to spidev
+Before=firefly-epd.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/firefly-epd/epd-spi-bind
+RemainAfterExit=yes

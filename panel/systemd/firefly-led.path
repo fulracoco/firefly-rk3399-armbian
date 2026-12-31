@@ -1,0 +1,6 @@
+[Unit]
+Description=Watch Firefly work LED preference
+[Path]
+PathChanged=/var/lib/firefly-panel/work-led-apply
+[Install]
+WantedBy=multi-user.target

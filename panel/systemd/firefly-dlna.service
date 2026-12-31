@@ -1,0 +1,5 @@
+[Unit]
+Description=Apply dlna output
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl restart gmediarender.service

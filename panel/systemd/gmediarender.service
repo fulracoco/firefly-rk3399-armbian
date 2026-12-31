@@ -1,0 +1,16 @@
+[Unit]
+Description=Firefly DLNA audio receiver
+After=network-online.target sound.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+SupplementaryGroups=audio
+CacheDirectory=firefly-render
+Environment=XDG_CACHE_HOME=/var/cache/firefly-render
+ExecStart=/usr/bin/gmediarender -f "Firefly Audio" -u %m --mime-filter audio --gstout-audiosink=alsasink --gstout-audiodevice=plughw:HDMI --gstout-videosink=fakesink --logfile=stderr
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

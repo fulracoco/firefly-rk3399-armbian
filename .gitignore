@@ -1,0 +1,25 @@
+# Compiled artifacts
+*.dtb
+*.dtbo
+*.ko
+*.o
+*.mod
+*.mod.c
+*.order
+*.symvers
+.tmp_versions/
+merged.dtb
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Local secrets / runtime state
+code
+access.hmac
+display.json
+*.bin
+
+# OS / Editor
+.DS_Store
+Thumbs.db

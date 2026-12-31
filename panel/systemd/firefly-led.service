@@ -1,0 +1,9 @@
+[Unit]
+Description=Restore Firefly work LED
+After=systemd-udev-trigger.service local-fs.target
+ConditionPathExists=/sys/class/leds/work/brightness
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -ec 'echo none > /sys/class/leds/work/trigger; if test -f /var/lib/firefly-panel/work-led-on; then echo 1; else echo 0; fi > /sys/class/leds/work/brightness'
+[Install]
+WantedBy=multi-user.target

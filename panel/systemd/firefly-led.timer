@@ -1,0 +1,7 @@
+[Unit]
+Description=Reapply work LED preference after startup
+[Timer]
+OnBootSec=60s
+AccuracySec=1s
+[Install]
+WantedBy=timers.target

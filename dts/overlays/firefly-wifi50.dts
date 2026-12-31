@@ -1,0 +1,7 @@
+/dts-v1/;
+/plugin/;
+
+/* Firefly RK3399, original revision. */
+&sdio0 {
+    max-frequency = <50000000>;
+};

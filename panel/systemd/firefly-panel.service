@@ -1,0 +1,22 @@
+[Unit]
+Description=Firefly audio output panel
+After=network.target
+[Service]
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/firefly-panel/panel.py
+User=fireflypanel
+StateDirectory=firefly-panel
+StateDirectoryMode=0750
+LoadCredential=code:/etc/firefly-panel/code
+UMask=0027
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+Restart=on-failure
+[Install]
+WantedBy=multi-user.target

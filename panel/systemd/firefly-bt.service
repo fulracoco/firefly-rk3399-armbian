@@ -1,0 +1,17 @@
+[Unit]
+Description=Firefly Bluetooth audio pairing
+After=bluetooth.service
+Requires=bluetooth.service
+PartOf=bluetooth.service
+StartLimitIntervalSec=0
+[Service]
+User=fireflypanel
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/firefly-panel/bt-agent.py
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+Restart=always
+RestartSec=8
+[Install]
+WantedBy=multi-user.target

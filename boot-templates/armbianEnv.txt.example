@@ -1,0 +1,11 @@
+verbosity=1
+bootlogo=false
+fdtfile=rockchip/rk3399-firefly-wifi50-rt5640.dtb
+rootdev=UUID=<ROOT_UUID>
+rootfstype=ext4
+rootflags=rw,errors=remount-ro
+overlay_prefix=rk3399
+overlays=
+extraargs=rw rootwait video=HDMI-A-1:1920x1080@60e plymouth.enable=0
+extraboardargs=net.ifnames=0 max_loop=128
+docker_optimizations=on

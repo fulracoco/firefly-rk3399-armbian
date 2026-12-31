@@ -1,0 +1,14 @@
+DEFAULT AudioTest
+TIMEOUT 30
+
+LABEL AudioTest
+LINUX /Image
+INITRD /uInitrd
+FDT /dtb/rockchip/rk3399-firefly-wifi50-rt5640.dtb
+APPEND root=UUID=<ROOT_UUID> rootflags=data=writeback rw rootwait rootfstype=ext4 console=ttyS2,1500000 console=tty0 no_console_suspend consoleblank=0 fsck.fix=yes fsck.repair=yes net.ifnames=0 splash plymouth.ignore-serial-consoles
+
+LABEL ArmbianFallback
+LINUX /Image
+INITRD /uInitrd
+FDT /dtb/rockchip/rk3399-firefly.dtb
+APPEND root=UUID=<ROOT_UUID> rootflags=data=writeback rw rootwait rootfstype=ext4 console=ttyS2,1500000 console=tty0 no_console_suspend consoleblank=0 fsck.fix=yes fsck.repair=yes net.ifnames=0 splash plymouth.ignore-serial-consoles

@@ -1,0 +1,21 @@
+[Unit]
+Description=Firefly weather and lunar calendar
+After=network.target
+[Service]
+SupplementaryGroups=fireflypanel
+RuntimeDirectory=firefly-epd
+WorkingDirectory=/usr/local/lib/firefly-epd
+ExecStart=/usr/bin/python3 -B display.py
+Restart=on-failure
+RestartSec=90
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+CapabilityBoundingSet=
+DevicePolicy=closed
+DeviceAllow=/dev/gpiochip1 rw
+DeviceAllow=/dev/gpiochip3 rw
+DeviceAllow=/dev/i2c-4 rw
+[Install]
+WantedBy=multi-user.target

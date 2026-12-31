@@ -1,0 +1,82 @@
+# 7.5 英寸三色墨水屏（GDEY075Z08 / UC8179）与 BME280 显示服务
+
+本模块用于驱动 **7.5 英寸 800×480 红黑白三色墨水屏**（`GDEY075Z08`，控制器 `UC8179`）并读取 `BME280` 室内温湿度/气压传感器，支持通过 `panel/` 网页端实时切换显示内容。
+
+## 支持页面
+
+- **天气页（`weather`）**：接入 Open-Meteo API，展示当前实况、逐 6 小时预报、未来 6 日预报及室内 BME280 温湿度气压。
+- **农历日历页（`calendar`）**：月历、农历、二十四节气、法定节假日/调休标记与干支生肖。
+- **历史上的今天（`history`）**：基于本地 `history.json` 时间轴展示每日历史事件。
+- **相框页（`photo`）**：支持从 Web 面板上传图片并抖动转换为 800×480 三色点阵，支持多图轮播。
+- **轮播模式（`alternate`）**：按自定义分钟数在天气、日历、历史和相框之间自动轮换。
+
+## 硬件接线（Firefly RK3399 42-pin 扩展排针）
+
+### 墨水屏（SPI1 + GPIO v2）
+
+驱动程序 `epd-test.c` 使用 Linux GPIO v2 字符设备接口；加载 `dts/overlays/firefly-epd-spi1.dts` 后自动使用硬件 SPI1（1 MHz，模式 0）传输图像，并保留软件 GPIO 控制 CS/DC/RST/BUSY；未加载 SPI1 Overlay 时会自动回退到纯 GPIO bit-bang。
+
+| 墨水屏引脚 | 42-pin 排针脚号 | RK3399 GPIO 编号 | 说明 |
+|---|---|---|---|
+| `CS` | Pin 27 | `gpio1:10` (`/dev/gpiochip1` offset 10) | 软件片选（低有效） |
+| `CLK` / `SCK` | Pin 28 | `gpio1:9` (`SPI1_CLK`) | SPI 时钟 |
+| `MOSI` / `DIN` | Pin 30 | `gpio1:8` (`SPI1_TXD`) | SPI 数据输出 |
+| `BUSY` | Pin 29 | `gpio1:7` (`/dev/gpiochip1` offset 7) | 忙状态输入（低电平表示忙） |
+| `RST` | Pin 13 | `gpio3:24` (`/dev/gpiochip3` offset 24) | 复位（低有效） |
+| `DC` | Pin 15 | `gpio3:26` (`/dev/gpiochip3` offset 26) | 数据/命令选择 |
+| `VCC` / `GND` | 3.3V / GND | — | **注意：仅接 3.3V** |
+
+### BME280 环境传感器
+
+- 总线：`/dev/i2c-4`
+- I2C 地址：`0x76`（若模块地址为 `0x77`，可修改 `sensor.py` 中 `0x76`）
+- 如未接传感器，页面底栏会自动降级显示「室内传感器暂不可用」，不影响墨水屏刷新。
+
+## 编译与部署
+
+### 1. 安装依赖
+
+```bash
+sudo apt install -y gcc python3-pil fonts-dejavu-core fonts-wqy-zenhei
+pip3 install --break-system-packages lunar-python
+```
+
+### 2. 编译底层驱动 `epd-test`
+
+```bash
+gcc -O2 -Wall -o epd-test epd-test.c
+sudo install -m 755 epd-test /usr/local/bin/epd-test
+```
+
+部署前建议先进行空跑与引脚/BUSY 线检查：
+
+```bash
+# 模拟时序测试（不操作硬件）
+epd-test --dry-run
+
+# 检查 GPIO 占用情况
+sudo epd-test --check
+
+# 观察 BUSY 引脚电平 5 秒
+sudo epd-test --busy
+
+# 发送三色测试条纹验证实际刷新
+sudo epd-test --test
+```
+
+### 3. 部署显示脚本与 systemd 服务
+
+```bash
+sudo mkdir -p /usr/local/lib/firefly-epd
+sudo cp display.py sensor.py history.json /usr/local/lib/firefly-epd/
+sudo install -m 755 epd-spi-bind /usr/local/lib/firefly-epd/epd-spi-bind
+
+sudo cp systemd/firefly-epd.service systemd/firefly-epd-spi.service /etc/systemd/system/
+sudo mkdir -p /etc/systemd/system/firefly-epd.service.d
+sudo cp systemd/firefly-epd.service.d/spi1.conf /etc/systemd/system/firefly-epd.service.d/
+
+sudo systemctl daemon-reload
+sudo systemctl enable --now firefly-epd.service
+```
+
+> **提示**：如已合并 `firefly-epd-spi1.dtbo`，`firefly-epd-spi.service` 会在启动前将 `spi1.0` 绑定到 `spidev` 并放行 `/dev/spidev1.0` 设备权限，单帧图像传输耗时可大幅缩短。

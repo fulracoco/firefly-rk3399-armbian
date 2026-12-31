@@ -1,0 +1,4 @@
+[Path]
+PathChanged=/var/lib/firefly-panel/bluetooth
+[Install]
+WantedBy=multi-user.target

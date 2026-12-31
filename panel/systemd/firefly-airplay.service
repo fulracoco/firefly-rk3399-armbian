@@ -1,0 +1,5 @@
+[Unit]
+Description=Apply airplay output
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl restart shairport-sync.service
