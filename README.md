@@ -15,13 +15,14 @@
 
 ## 目录结构
 
-| 目录 | 说明 | 详细文档 |
+| 路径 | 说明 | 详细文档 |
 |---|---|---|
+| `install.sh` | 一键/模块化安装脚本（支持交互菜单、命令行选项与 `--dry-run` 预演） | 见下文「一键安装脚本」 |
 | `dts/` | 反编译基线 DTS、完整定制 DTS、差异补丁 `wifi50-rt5640.patch` 及 `overlays/` 覆盖层与离线校验脚本 | [dts/README.md](dts/README.md) · [dts/overlays/README.md](dts/overlays/README.md) |
 | `codec-fix/` | 本地修改版 `snd-soc-rt5640` 源码、Kbuild 与 DKMS 配置 | [codec-fix/README.md](codec-fix/README.md) |
 | `panel/` | Web 控制面板（`panel.py` + 前端）、蓝牙配对与输出脚本、ALSA 格式转换配置、Wi-Fi 模块参数与 systemd 服务单元 | [panel/README.md](panel/README.md) |
 | `epd/` | 7.5 寸墨水屏底层驱动（`epd-test.c`）、SPI1 绑定脚本、BME280 读取（`sensor.py`）、页面渲染服务（`display.py`）与 systemd 单元 | [epd/README.md](epd/README.md) |
-| `boot-templates/` | 脱敏后的 `extlinux.conf`、`armbianEnv.txt`、`fstab` 配置模板 | 见下文「启动配置」 |
+| `boot-templates/` | 脱敏后的 `extlinux.conf`、`armbianEnv.txt`、`fstab` 配置模板 | 见下文「快速部署流程」 |
 
 ## 硬件与系统前提
 
@@ -29,9 +30,29 @@
 - **系统**：Armbian（Linux 主线内核，测试环境 `6.18.66-ophub`）。
 - **可选外设**：
   - 7.5 英寸红黑白三色墨水屏（`GDEY075Z08`，控制器 `UC8179`，800×480），接 42-pin 排针 SPI1 + GPIO。
-  - `BME280` 温湿度气压传感器（I2C 地址 `0x76`，接 `/dev/i2c-4`）。
+  - `BME280` 温湿度气压传感器（I2C 地址 `0x76`，接 42-pin 排针 `Pin 25/26` `/dev/i2c-4`）。
 
-## 快速部署流程
+## 一键安装脚本
+
+仓库提供模块化安装脚本 `install.sh`，既支持交互式菜单，也支持按需传参安装（并支持 `--dry-run` 预演命令而不修改系统）：
+
+```bash
+git clone https://github.com/fulracoco/firefly-rk3399-armbian.git
+cd firefly-rk3399-armbian
+
+# 方式 1：交互式菜单（可选择硬件基础修复 / 仅音频面板 / 仅墨水屏 / 完整音频 / 全部组件 / 自定义）
+sudo bash install.sh
+
+# 方式 2：命令行按需组合安装
+sudo bash install.sh --all-audio --code 123456   # DTS/Wi-Fi + RT5640 DKMS + 音频与 Web 面板
+sudo bash install.sh --all --code 123456         # 全部组件（含墨水屏与 SPI1 Overlay）
+sudo bash install.sh --dts --with-spi1 --epd     # 仅设备树（含 SPI1）与墨水屏服务
+bash install.sh --all --dry-run                  # 仅预演将执行的命令，不改动系统
+```
+
+> **安全说明**：`install.sh` 会自动校验基础 DTB 的 SHA-256（不匹配时暂停提示），不会覆盖已有的 `/etc/firefly-panel/code` 访问码，也不会直接改写 `/boot/extlinux/extlinux.conf`（避免破坏你的分区 UUID 与回退入口）。
+
+## 快速部署流程（手动参考）
 
 推荐按以下顺序在板端逐步部署和验证，每一步均建议保留 SD 卡与原版启动项作为回退手段：
 
