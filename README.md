@@ -1,6 +1,6 @@
 # Firefly RK3399 (初版) · Armbian 音频与墨水屏系统
 
-本项目整理了 **Firefly RK3399 初版开发板** 在主线内核 Armbian 系统（测试基线 `6.18.66-ophub`）上的完整硬件适配与软件方案，涵盖：
+本项目整理了 **Firefly RK3399 初版开发板** 在 [ophub/amlogic-s9xxx-armbian](https://github.com/ophub/amlogic-s9xxx-armbian/) 维护的主线内核 Armbian 系统（测试基线 `6.18.66-ophub`）上的完整硬件适配与软件方案，涵盖：
 
 - **设备树（DTS / Overlay）修复**：解决初版板载 Wi-Fi（SDIO0 限频 50 MHz）、RT5640 音频供电与电压域映射（LDO1/LDO7 修正及 HDMI 0.9V 供电指向修正），以及 42-pin 扩展排针 SPI1 墨水屏节点。
 - **RT5640 内核驱动修复（DKMS）**：修复 `simple-card` 场景下 MCLK 频率同步与 I2C 上电探测重试问题。
@@ -27,7 +27,7 @@
 ## 硬件与系统前提
 
 - **主板**：Firefly RK3399 **初版**（注意：不同硬件版本的 PMIC LDO 供电分配可能不同，**务必先核对原理图与原始 DTB**，切勿直接盲刷到其他版本主板）。
-- **系统**：Armbian（Linux 主线内核，测试环境 `6.18.66-ophub`）。
+- **系统**：基于 [ophub/amlogic-s9xxx-armbian](https://github.com/ophub/amlogic-s9xxx-armbian/) 的 Armbian 主线内核固件（测试环境 `6.18.66-ophub`）。
 - **可选外设**：
   - 7.5 英寸红黑白三色墨水屏（`GDEY075Z08`，控制器 `UC8179`，800×480），接 42-pin 排针 SPI1 + GPIO。
   - `BME280` 温湿度气压传感器（I2C 地址 `0x76`，接 42-pin 排针 `Pin 25/26` `/dev/i2c-4`）。
@@ -67,6 +67,10 @@ bash install.sh --all --dry-run                  # 仅预演将执行的命令�
    参考 [panel/README.md](panel/README.md) 安装依赖、创建 `fireflypanel` 用户和 `/etc/firefly-panel/code` 访问码，部署 ALSA 配置与 systemd 单元，启动后访问 `http://<板子IP>:8787`。
 5. **（可选）部署 7.5 寸墨水屏与 BME280 服务**
    参考 [epd/README.md](epd/README.md) 接线、编译 `epd-test`、合并 `firefly-epd-spi1.dtbo` 并启用 `firefly-epd.service`。
+
+## 致谢
+
+- 感谢 [ophub/amlogic-s9xxx-armbian](https://github.com/ophub/amlogic-s9xxx-armbian/) 长期维护面向 Rockchip / Amlogic / Allwinner 等开发板的主线内核 Armbian 镜像与内核更新，本项目全部适配与测试均基于该项目的 Armbian 系统完成。
 
 ## 许可证
 
