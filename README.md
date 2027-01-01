@@ -8,6 +8,7 @@
 - **RT5640 内核驱动修复（DKMS）**：修复 `simple-card` 场景下 MCLK 频率同步与 I2C 上电探测重试问题。
 - **多协议网络音频接收 + Web 控制面板（端口 8787）**：集成 AirPlay（`shairport-sync`）、DLNA（`gmediarender`）和蓝牙 A2DP 接收（`BlueZ` + `BlueALSA`），支持三路曲目/歌词/音量与播放控制（上一曲/播放暂停/下一曲）、蓝牙配对与已配对设备管理、独立输出声卡与采样率/位深转换、USB DAC 热插拔自动回退与恢复、相册预览与删除、BME280 24 小时环境趋势图、面板 LED 控制及 HTTPS 反向代理访问。
 - **7.5 英寸三色墨水屏（GDEY075Z08 / UC8179）+ BME280 环境传感器**：支持天气（实时 + AQI + 逐小时 + 六日预报 + 断网缓存降级）、农历日历与节气、历史上的今天、「正在播放」音频联动页、24 小时室内温湿度趋势曲线页、全屏三色相框及夜间免打扰静默刷新。
+- **板载红外遥控器控制（`ir/`）**：利用 Firefly RK3399 原生红外接收头，免 `lircd` 支持任意 NEC / RC-5 / RC-6 / Sony / JVC 家用遥控器一键学习（`sudo firefly-ir-learn`），物理遥控播放暂停、切歌、音量、墨水屏换页、蓝牙配对和 LED。
 
 ## 墨水屏实拍/渲染效果
 
@@ -24,6 +25,7 @@
 | `codec-fix/` | 本地修改版 `snd-soc-rt5640` 源码、Kbuild 与 DKMS 配置 | [codec-fix/README.md](codec-fix/README.md) |
 | `panel/` | Web 控制面板（`panel.py` + 前端）、蓝牙配对与输出脚本、ALSA 格式转换配置、Wi-Fi 模块参数与 systemd 服务单元 | [panel/README.md](panel/README.md) |
 | `epd/` | 7.5 寸墨水屏底层驱动（`epd-test.c`）、SPI1 绑定脚本、BME280 读取（`sensor.py`）、页面渲染服务（`display.py`）与 systemd 单元 | [epd/README.md](epd/README.md) |
+| `ir/` | 板载红外遥控守护进程（`ir-remote.py`）、按键学习向导（`firefly-ir-learn`）、协议初始化脚本与 systemd 单元 | [ir/README.md](ir/README.md) |
 | `boot-templates/` | 脱敏后的 `extlinux.conf`、`armbianEnv.txt`、`fstab` 配置模板 | 见下文「快速部署流程」 |
 
 ## 硬件与系统前提

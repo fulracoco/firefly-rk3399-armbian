@@ -1,0 +1,8 @@
+[Unit]
+Description=Enable Firefly RK3399 onboard IR protocols
+Before=firefly-ir.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/firefly-ir/ir-init
+RemainAfterExit=yes

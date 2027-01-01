@@ -13,6 +13,7 @@ DO_DTS=0
 DO_CODEC=0
 DO_AUDIO=0
 DO_EPD=0
+DO_IR=0
 DO_CHECK=0
 DO_UNINSTALL=0
 WITH_SPI1=0
@@ -59,8 +60,9 @@ usage() {
   --codec             通过 DKMS 编译并安装修改版 snd-soc-rt5640 内核驱动
   --audio             安装并启用 Web 控制面板 (8787) + AirPlay / DLNA / 蓝牙音频接收
   --epd               编译并安装 7.5" 三色墨水屏驱动 (epd-test) 与 BME280 显示服务
+  --ir                安装板载红外遥控器控制服务（含 firefly-ir-learn 按键学习命令）
   --all-audio         等同于 --dts --codec --audio（完整音频系统，不含墨水屏）
-  --all               等同于 --dts --with-spi1 --codec --audio --epd（全部组件）
+  --all               等同于 --dts --with-spi1 --codec --audio --epd --ir（全部组件）
   --check             一键自检硬件、DTB、RT5640 声卡、音频服务、墨水屏与传感器状态
   --uninstall         卸载已部署的服务、脚本与配置（保留访问码与相册数据，除非手动确认）
 
@@ -110,7 +112,7 @@ interactive_menu() {
   2) 仅安装音频与 Web 控制面板 [AirPlay + DLNA + 蓝牙 + 8787 面板]
   3) 仅安装 7.5" 墨水屏服务    [epd-test + BME280 + 显示服务]
   4) 完整安装（仅音频系统）    [DTS/Wi-Fi + RT5640 + Web 音频面板]
-  5) 完整安装（全部组件）      [DTS/Wi-Fi(含SPI1) + RT5640 + 音频面板 + 墨水屏]
+  5) 完整安装（全部组件）      [DTS/Wi-Fi(含SPI1) + RT5640 + 音频面板 + 墨水屏 + 红外遥控]
   6) 自定义选择模块
   7) 一键系统与硬件自检        [检查 DTB / 声卡 / 服务 / 墨水屏 / BME280]
   8) 卸载已安装组件
@@ -140,7 +142,7 @@ EOF
       DO_DTS=1; DO_CODEC=1; DO_AUDIO=1
       ;;
     5)
-      DO_DTS=1; WITH_SPI1=1; DO_CODEC=1; DO_AUDIO=1; DO_EPD=1
+      DO_DTS=1; WITH_SPI1=1; DO_CODEC=1; DO_AUDIO=1; DO_EPD=1; DO_IR=1
       ;;
     6)
       confirm "安装 DTS 供电/Wi-Fi 修复与 brcmfmac 参数？" && DO_DTS=1 || true
@@ -150,6 +152,7 @@ EOF
       confirm "编译安装 RT5640 内核驱动（DKMS）？" && DO_CODEC=1 || true
       confirm "安装 Web 控制面板与 AirPlay / DLNA / 蓝牙服务？" && DO_AUDIO=1 || true
       confirm "安装 7.5\" 三色墨水屏驱动与 BME280 显示服务？" && DO_EPD=1 || true
+      confirm "安装板载红外遥控器控制服务？" && DO_IR=1 || true
       ;;
     7)
       DO_CHECK=1
@@ -169,7 +172,7 @@ EOF
       ;;
   esac
 
-  if [[ "$DO_DTS$DO_CODEC$DO_AUDIO$DO_EPD" == "0000" ]]; then
+  if [[ "$DO_DTS$DO_CODEC$DO_AUDIO$DO_EPD$DO_IR" == "00000" ]]; then
     warn "未选择任何安装模块，已退出。"
     exit 0
   fi
@@ -425,6 +428,37 @@ install_epd() {
   info "如需单独测试硬件接线，可执行: sudo epd-test --check / sudo epd-test --test / sudo i2cdetect -y 4"
 }
 
+install_ir() {
+  info "=== [5/5] 安装板载红外遥控器控制服务 ==="
+
+  if ! id -u fireflypanel >/dev/null 2>&1; then
+    run_cmd useradd --system --no-create-home --user-group fireflypanel
+  fi
+
+  run_cmd install -d /usr/local/lib/firefly-ir /usr/local/bin
+  run_cmd install -m 755 "$SCRIPT_DIR/ir/ir-init" /usr/local/lib/firefly-ir/ir-init
+  run_cmd install -m 755 "$SCRIPT_DIR/ir/ir-remote.py" /usr/local/lib/firefly-ir/ir-remote.py
+
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    printf '[DRY-RUN] install /usr/local/bin/firefly-ir-learn\n'
+  else
+    cat <<'EOF' > /usr/local/bin/firefly-ir-learn
+#!/bin/sh
+exec /usr/bin/python3 /usr/local/lib/firefly-ir/ir-remote.py --learn "$@"
+EOF
+    chmod 755 /usr/local/bin/firefly-ir-learn
+  fi
+
+  run_cmd install -m 644 \
+    "$SCRIPT_DIR/ir/systemd/firefly-ir-init.service" \
+    "$SCRIPT_DIR/ir/systemd/firefly-ir.service" \
+    /etc/systemd/system/
+
+  run_cmd systemctl daemon-reload
+  run_cmd systemctl enable --now firefly-ir.service
+  ok "板载红外遥控服务已部署。请运行 sudo firefly-ir-learn 绑定你的遥控器按键。"
+}
+
 run_diagnostics() {
   info "=== Firefly RK3399 系统与硬件一键自检 ==="
   printf '\n[1] 内核与设备树\n'
@@ -452,7 +486,7 @@ run_diagnostics() {
 
   printf '\n[3] 系统服务状态\n'
   local svc
-  for svc in firefly-panel shairport-sync gmediarender bluealsa bluealsa-aplay firefly-bt firefly-epd; do
+  for svc in firefly-panel shairport-sync gmediarender bluealsa bluealsa-aplay firefly-bt firefly-epd firefly-ir; do
     if systemctl is-active --quiet "$svc.service" 2>/dev/null; then
       ok "  $svc.service: active"
     elif systemctl list-unit-files "$svc.service" >/dev/null 2>&1; then
@@ -475,6 +509,11 @@ run_diagnostics() {
       info "  /dev/i2c-4 存在，但未扫到 0x76（可能未接 BME280 或未安装 i2c-tools）"
     fi
   fi
+  if [[ -e /dev/input/by-path/platform-ir-receiver-event ]]; then
+    ok "  板载红外接收头: 已就绪 (/dev/input/by-path/platform-ir-receiver-event)"
+  else
+    info "  板载红外接收头: 未检测到"
+  fi
   if [[ -x /usr/local/bin/epd-test ]]; then
     info "  epd-test GPIO 检查:"
     /usr/local/bin/epd-test --check 2>&1 | sed 's/^/    /' || true
@@ -495,6 +534,7 @@ run_uninstall() {
     firefly-bluetooth.path firefly-bluetooth.service
     firefly-led.path firefly-led.service firefly-led.timer
     firefly-epd.service firefly-epd-spi.service
+    firefly-ir.service firefly-ir-init.service
   )
   local u
   for u in "${units[@]}"; do
@@ -509,7 +549,9 @@ run_uninstall() {
     /etc/systemd/system/firefly-epd.service.d/spi1.conf \
     /usr/local/lib/firefly-panel \
     /usr/local/lib/firefly-epd \
+    /usr/local/lib/firefly-ir \
     /usr/local/bin/epd-test \
+    /usr/local/bin/firefly-ir-learn \
     /usr/local/share/firefly-dts \
     /etc/udev/rules.d/99-firefly-audio.rules \
     /etc/kernel/postinst.d/zz-firefly-dtb \
@@ -542,8 +584,9 @@ parse_args() {
       --codec)      DO_CODEC=1 ;;
       --audio)      DO_AUDIO=1 ;;
       --epd)        DO_EPD=1 ;;
+      --ir)         DO_IR=1 ;;
       --all-audio)  DO_DTS=1; DO_CODEC=1; DO_AUDIO=1 ;;
-      --all)        DO_DTS=1; WITH_SPI1=1; DO_CODEC=1; DO_AUDIO=1; DO_EPD=1 ;;
+      --all)        DO_DTS=1; WITH_SPI1=1; DO_CODEC=1; DO_AUDIO=1; DO_EPD=1; DO_IR=1 ;;
       --check)      DO_CHECK=1 ;;
       --uninstall)  DO_UNINSTALL=1 ;;
       --force-dts)  FORCE_DTS=1 ;;
@@ -577,7 +620,7 @@ parse_args() {
     shift
   done
 
-  if [[ "$DO_DTS$DO_CODEC$DO_AUDIO$DO_EPD$DO_CHECK$DO_UNINSTALL" == "000000" ]]; then
+  if [[ "$DO_DTS$DO_CODEC$DO_AUDIO$DO_EPD$DO_IR$DO_CHECK$DO_UNINSTALL" == "0000000" ]]; then
     interactive_menu
   fi
 }
@@ -599,6 +642,7 @@ main() {
   [[ "$DO_CODEC" -eq 1 ]] && info "  - RT5640 DKMS 内核驱动"
   [[ "$DO_AUDIO" -eq 1 ]] && info "  - Web 控制面板 (8787) + AirPlay / DLNA / 蓝牙音频"
   [[ "$DO_EPD"   -eq 1 ]] && info "  - 7.5\" 三色墨水屏驱动 + BME280 显示服务"
+  [[ "$DO_IR"    -eq 1 ]] && info "  - 板载红外遥控器控制服务 (firefly-ir)"
 
   if ! confirm "确认开始安装？"; then
     info "已取消。"
@@ -609,6 +653,7 @@ main() {
   [[ "$DO_CODEC" -eq 1 ]] && install_codec
   [[ "$DO_AUDIO" -eq 1 ]] && install_audio
   [[ "$DO_EPD"   -eq 1 ]] && install_epd
+  [[ "$DO_IR"    -eq 1 ]] && install_ir
 
   printf '\n'
   ok "所选模块安装完成！"

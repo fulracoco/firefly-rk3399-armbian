@@ -17,6 +17,8 @@ Hardware fixes, DKMS driver patches, a zero-framework Web audio control panel, a
   - Per-source playback metadata, lyrics, volume sliders, transport controls (prev / play-pause / next), paired Bluetooth device management (disconnect / remove), dynamic output routing (onboard RT5640 / HDMI / USB DAC) with sample rate & format conversion, USB DAC hotplug auto-fallback & restore, album thumbnail management, 24h BME280 chart, work LED toggle, and HTTPS reverse-proxy support.
 - **7.5" Tri-Color E-Paper Display (GDEY075Z08 / UC8179) + BME280**:
   - Weather (current + US AQI + 6h hourly + 6-day forecast + offline cache fallback), Chinese lunar calendar & solar terms, On This Day history, **Now Playing** audio linkage, 24h indoor temperature/humidity trend chart, tri-color photo frame with dithering, and configurable quiet hours.
+- **Onboard IR Remote Control (`ir/`)**:
+  - Uses the native `gpio-ir-receiver` with zero `lircd` bloat; supports NEC / RC-5 / RC-6 / Sony / JVC household remotes with an interactive learning wizard (`sudo firefly-ir-learn`) for playback, volume, e-paper page switching, Bluetooth pairing, and LED control.
 
 ## E-Paper Previews
 
@@ -52,6 +54,7 @@ bash install.sh --all --dry-run                  # Preview commands without modi
 | `codec-fix/` | Patched `snd-soc-rt5640` Linux kernel module source and DKMS configuration (GPL-2.0) |
 | `panel/` | Web control panel (`panel.py`, HTML/CSS/JS), Bluetooth agent, ALSA configs, udev USB DAC hotplug scripts, and systemd units |
 | `epd/` | `epd-test.c` (Linux GPIO v2 + hardware SPI1), `sensor.py` (BME280 on `/dev/i2c-4` @ `0x76`), `display.py`, and systemd units |
+| `ir/` | Onboard IR remote daemon (`ir-remote.py`), interactive `firefly-ir-learn` wizard, protocol init script, and systemd units |
 | `boot-templates/` | Sanitized `extlinux.conf`, `armbianEnv.txt`, and `fstab` examples |
 
 ## Acknowledgements

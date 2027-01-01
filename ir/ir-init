@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+# Enable common household IR protocols on Firefly RK3399 onboard gpio_ir_recv
+for rc in /sys/class/rc/rc*; do
+  [ -r "$rc/uevent" ] || continue
+  if grep -q '^DRV_NAME=gpio_ir_recv$' "$rc/uevent"; then
+    for proto in nec rc-5 rc-6 sony jvc; do
+      printf '+%s\n' "$proto" > "$rc/protocols" 2>/dev/null || true
+    done
+    exit 0
+  fi
+done
+exit 0

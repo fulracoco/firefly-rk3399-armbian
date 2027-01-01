@@ -1,0 +1,22 @@
+[Unit]
+Description=Firefly RK3399 onboard IR remote daemon
+After=firefly-ir-init.service firefly-panel.service
+Wants=firefly-ir-init.service
+
+[Service]
+User=fireflypanel
+SupplementaryGroups=input
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/firefly-ir/ir-remote.py
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/firefly-panel
+PrivateTmp=yes
+CapabilityBoundingSet=
+DevicePolicy=closed
+DeviceAllow=/dev/input/event* r
+
+[Install]
+WantedBy=multi-user.target
