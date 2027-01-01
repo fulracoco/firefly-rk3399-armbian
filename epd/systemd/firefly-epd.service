@@ -11,6 +11,7 @@ RestartSec=90
 NoNewPrivileges=yes
 ProtectHome=yes
 ProtectSystem=strict
+ReadWritePaths=/var/lib/firefly-panel
 PrivateTmp=yes
 CapabilityBoundingSet=
 DevicePolicy=closed

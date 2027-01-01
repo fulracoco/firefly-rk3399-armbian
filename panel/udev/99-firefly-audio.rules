@@ -1,0 +1,3 @@
+# Firefly RK3399 USB DAC hotplug auto-fallback and restore
+SUBSYSTEM=="sound", KERNEL=="controlC*", ACTION=="remove", RUN+="/usr/local/lib/firefly-panel/firefly-audio-hotplug remove"
+SUBSYSTEM=="sound", KERNEL=="controlC*", ACTION=="add", RUN+="/usr/local/lib/firefly-panel/firefly-audio-hotplug add"

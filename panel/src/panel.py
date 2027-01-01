@@ -1,7 +1,9 @@
 import json, time, secrets, threading, os, subprocess, re, ipaddress
-import hmac, tempfile
+import hmac, tempfile, shutil, http.client, socket
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from urllib.parse import unquote, urlsplit
 
 folder=Path('/var/lib/firefly-panel')
 pin=Path(os.environ['CREDENTIALS_DIRECTORY'],'code').read_text().strip()
@@ -11,6 +13,9 @@ lock=threading.Lock()
 auth_lock=threading.Lock()
 failures={}
 pin_file=folder/'access.hmac'
+PHOTO_RE=re.compile(r'^(photo|slide-[0-9]+-[0-9a-f]{64})[.]bin$')
+BT_DEV_RE=re.compile(r'^/org/bluez/hci0/dev_[0-9A-F]{2}(?:_[0-9A-F]{2}){5}$')
+TIME_RE=re.compile(r'^(?:[01][0-9]|2[0-3]):[0-5][0-9]$')
 
 def verifier(value):
     return hmac.digest(pin.encode(),value.encode(),'sha256')
@@ -22,6 +27,12 @@ def set_code(value):
         os.fsync(tmp.fileno())
     os.replace(tmp.name,pin_file)
     failures.clear()
+
+def write_json(path,data):
+    tmp=folder/(path.name+'.next')
+    tmp.write_text(json.dumps(data,ensure_ascii=False))
+    tmp.chmod(0o640)
+    tmp.replace(path)
 
 def outputs():
     found={}
@@ -59,7 +70,57 @@ def pairing(enable=None):
     except (OSError,subprocess.SubprocessError):
         return None
 
-import shutil
+def unwrap(v):
+    if isinstance(v,dict) and 'data' in v: return unwrap(v['data'])
+    if isinstance(v,list): return ' / '.join(map(str,v))
+    return v
+
+def bt_managed_objects():
+    try:
+        out=subprocess.check_output(
+            ['busctl','--timeout=1','--json=short','call','org.bluez','/','org.freedesktop.DBus.ObjectManager','GetManagedObjects'],
+            timeout=2,stderr=subprocess.DEVNULL
+        )
+        data=json.loads(out).get('data') or []
+        return data[0] if data and isinstance(data[0],dict) else {}
+    except (OSError,subprocess.SubprocessError,ValueError,IndexError):
+        return {}
+
+def bt_devices():
+    objs=bt_managed_objects()
+    items=[]
+    for path,ifaces in sorted(objs.items()):
+        if not BT_DEV_RE.match(path): continue
+        dev=ifaces.get('org.bluez.Device1')
+        if not isinstance(dev,dict): continue
+        paired=bool(unwrap(dev.get('Paired')))
+        connected=bool(unwrap(dev.get('Connected')))
+        if not paired and not connected: continue
+        name=str(unwrap(dev.get('Alias')) or unwrap(dev.get('Name')) or unwrap(dev.get('Address')) or path)
+        addr=str(unwrap(dev.get('Address')) or '')
+        items.append(dict(path=path,name=name[:60],address=addr,connected=connected,paired=paired))
+    items.sort(key=lambda x:(not x['connected'],x['name'].lower()))
+    return items
+
+def bt_device_action(path,action):
+    if not BT_DEV_RE.match(path) or action not in ('disconnect','remove'): return False
+    try:
+        if action=='disconnect':
+            subprocess.run(['busctl','--timeout=3','call','org.bluez',path,'org.bluez.Device1','Disconnect'],check=True,timeout=4)
+        else:
+            subprocess.run(['busctl','--timeout=3','call','org.bluez','/org/bluez/hci0','org.bluez.Adapter1','RemoveDevice','o',path],check=True,timeout=4)
+        return True
+    except (OSError,subprocess.SubprocessError):
+        return False
+
+def bt_find_iface(iface_name):
+    objs=bt_managed_objects()
+    found=[]
+    for path,ifaces in objs.items():
+        if path.startswith('/org/bluez/hci0/dev_') and iface_name in ifaces:
+            found.append((path,ifaces[iface_name]))
+    return found
+
 cpu_guard=threading.Lock()
 cpu_sample=None
 cpu_percent=None
@@ -101,7 +162,7 @@ def photos():
 
 def album_status(opt):
     items=photos()
-    try: current=Path('/run/firefly-epd/current').read_text()
+    try: current=Path('/run/firefly-epd/current').read_text().strip()
     except OSError: current=''
     opt['count']=len(items)
     opt['number']=items.index(current)+1 if current in items else 0
@@ -144,7 +205,7 @@ def status():
     except OSError: pass
     if opt.get('coords') and 'lat' in opt and 'lon' in opt:
         opt['lonlat']=f"{opt['lon']}, {opt['lat']}"
-    return dict(cards=outputs(),routes=result,pairing=pairing(),display=album_status(opt),system=system_stats(),led=work_led())
+    return dict(cards=outputs(),routes=result,pairing=pairing(),btDevices=bt_devices(),display=album_status(opt),system=system_stats(),led=work_led())
 
 def commit(source,key):
     tmp=folder/(source+'.next')
@@ -174,16 +235,13 @@ def switch(source,card,rate=0,fmt='AUTO'):
     commit(source,previous)
     return False
 
-# Local read-only playback metadata
-import http.client
-import socket
-import xml.etree.ElementTree as ET
-from urllib.parse import unquote,urlsplit
-
-def unwrap(v):
-    if isinstance(v,dict) and 'data' in v: return unwrap(v['data'])
-    if isinstance(v,list): return ' / '.join(map(str,v))
-    return v
+# Local read-only playback metadata & transport controls
+def track(state,tags,pos,length):
+    def get(*keys):
+        return next((str(tags[k]).strip() for k in keys if tags.get(k)),'')
+    return dict(state=state,title=get('title')[:300],artist=get('artist','creator','albumartist')[:300],
+                album=get('album')[:300],position=max(0,pos),duration=max(0,length),
+                lyrics=get('astext','lyrics','unsyncedlyrics','syncedlyrics')[:64000])
 
 def air():
     mpris='org.mpris.MediaPlayer2'
@@ -194,13 +252,6 @@ def air():
     if state not in ('Playing','Paused'): return {'state':'idle'}
     length=int(tags.get('length') or 0)/1e6
     return track(state.lower(),tags,float(pos)/1e6,length)
-
-def track(state,tags,pos,length):
-    def get(*keys):
-        return next((str(tags[k]).strip() for k in keys if tags.get(k)),'')
-    return dict(state=state,title=get('title')[:300],artist=get('artist','creator','albumartist')[:300],
-                album=get('album')[:300],position=max(0,pos),duration=max(0,length),
-                lyrics=get('astext','lyrics','unsyncedlyrics','syncedlyrics')[:64000])
 
 def seconds(value):
     try:
@@ -213,6 +264,7 @@ def transport(addr,action,value=None):
     service='RenderingControl' if volume else 'AVTransport'
     endpoint='rendercontrol1' if volume else 'rendertransport1'
     extra='<Channel>Master</Channel>' if volume else ''
+    if action=='Play': extra+='<Speed>1</Speed>'
     if value is not None: extra+=f'<DesiredVolume>{value}</DesiredVolume>'
     ns=f'urn:schemas-upnp-org:service:{service}:1'
     body=f'<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:{action} xmlns:u="{ns}"><InstanceID>0</InstanceID>{extra}</u:{action}></s:Body></s:Envelope>'
@@ -243,6 +295,21 @@ def dlna():
     if state not in ('PLAYING','PAUSED_PLAYBACK','TRANSITIONING'): return {'state':'idle'}
     return dlna_track(state,transport(addr,'GetPositionInfo'))
 
+def bt_track():
+    players=bt_find_iface('org.bluez.MediaPlayer1')
+    if not players:
+        devs=bt_devices()
+        return {'state':'idle'} if any(d['connected'] for d in devs) else {'state':'idle'}
+    for _,props in players:
+        st=str(unwrap(props.get('Status')) or '').lower()
+        if st in ('playing','paused'):
+            raw_track=unwrap(props.get('Track')) or {}
+            tags={k.lower():unwrap(v) for k,v in raw_track.items()} if isinstance(raw_track,dict) else {}
+            pos=float(unwrap(props.get('Position')) or 0)/1000.0
+            dur=float(tags.get('duration') or 0)/1000.0
+            return track(st,tags,pos,dur)
+    return {'state':'idle'}
+
 volume_errors=(OSError,ValueError,KeyError,subprocess.SubprocessError,ET.ParseError,http.client.HTTPException)
 def level(source,value=None):
     if source=='airplay':
@@ -253,9 +320,47 @@ def level(source,value=None):
             subprocess.run(['busctl','--timeout=1','--','set-property',*args,'d',str(db)],check=True,timeout=2)
         db=float(subprocess.check_output(['busctl','--timeout=1','get-property',*args],timeout=2).split()[-1])
         return 0 if db < -30 else min(100,max(1,round((db+30)/0.3)))
+    if source=='bluetooth':
+        transports=bt_find_iface('org.bluez.MediaTransport1')
+        for path,props in transports:
+            if str(unwrap(props.get('State')) or '').lower() in ('active','idle','pending'):
+                if value is not None:
+                    raw=min(127,max(0,round(value*127/100)))
+                    subprocess.run(['busctl','--timeout=1','set-property','org.bluez',path,'org.bluez.MediaTransport1','Volume','q',str(raw)],check=True,timeout=2)
+                    return value
+                vol=unwrap(props.get('Volume'))
+                if vol is None: return None
+                return min(100,max(0,round(int(vol)*100/127)))
+        return None
     addr,_=renderer()
     if value is not None: transport(addr,'SetVolume',value)
     return int(transport(addr,'GetVolume')['CurrentVolume'])
+
+def control(source,action):
+    if source not in ('airplay','dlna','bluetooth') or action not in ('playpause','next','prev'):
+        return False
+    try:
+        if source=='airplay':
+            method={'playpause':'PlayPause','next':'Next','prev':'Previous'}[action]
+            mpris='org.mpris.MediaPlayer2'
+            subprocess.run(['busctl','--timeout=2','call',mpris+'.ShairportSync','/org/mpris/MediaPlayer2',mpris+'.Player',method],check=True,timeout=3)
+            return True
+        if source=='dlna':
+            addr,state=renderer()
+            if action=='playpause':
+                transport(addr,'Pause' if state=='PLAYING' else 'Play')
+            else:
+                transport(addr,'Next' if action=='next' else 'Previous')
+            return True
+        players=bt_find_iface('org.bluez.MediaPlayer1')
+        if not players: return False
+        path,props=players[0]
+        st=str(unwrap(props.get('Status')) or '').lower()
+        method=('Pause' if st=='playing' else 'Play') if action=='playpause' else ('Next' if action=='next' else 'Previous')
+        subprocess.run(['busctl','--timeout=2','call','org.bluez',path,'org.bluez.MediaPlayer1',method],check=True,timeout=3)
+        return True
+    except volume_errors:
+        return False
 
 def dlna_track(state,info):
     tags={}
@@ -270,19 +375,44 @@ def dlna_track(state,info):
 
 cache_time=0
 cached={}
+last_np=None
 music_lock=threading.Lock()
+
+def publish_nowplaying(snapshot):
+    global last_np
+    active=None
+    for src,label in (('airplay','AirPlay'),('dlna','DLNA'),('bluetooth','蓝牙')):
+        item=snapshot.get(src) or {}
+        if item.get('state') in ('playing','paused') and (item.get('title') or item.get('artist')):
+            active=dict(source=label,state=item['state'],title=item.get('title',''),artist=item.get('artist',''),album=item.get('album',''))
+            break
+    if active!=last_np:
+        try:
+            write_json(folder/'nowplaying.json',active or {'state':'idle'})
+            last_np=active
+        except OSError:
+            pass
+
 def music():
     global cache_time
     with music_lock:
         if time.monotonic()-cache_time>1.6:
-            for key,func in [('airplay',air),('dlna',dlna)]:
+            for key,func in [('airplay',air),('dlna',dlna),('bluetooth',bt_track)]:
                 try: cached[key]=func()
                 except (ValueError,KeyError,TypeError,OSError,subprocess.SubprocessError,ET.ParseError,http.client.HTTPException):
                     cached[key]={'state':'unknown'}
                 try: cached[key]['volume']=level(key)
                 except volume_errors: cached[key]['volume']=None
+            publish_nowplaying(cached)
             cache_time=time.monotonic()
         return cached.copy()
+
+def sensor_history():
+    try:
+        items=json.loads((folder/'sensor-log.json').read_text())
+        return items[-96:] if isinstance(items,list) else []
+    except (OSError,ValueError):
+        return []
 
 class Handler(BaseHTTPRequestHandler):
     def setup(self):
@@ -315,12 +445,32 @@ class Handler(BaseHTTPRequestHandler):
                 return False
             failures.pop(ip,None)
             return True
+    def valid_origin(self):
+        origin=self.headers.get('Origin','')
+        host=self.headers.get('Host','')
+        return bool(host) and origin in ('http://'+host,'https://'+host)
     def do_GET(self):
         if self.path=='/screen.png':
             if not self.auth(): return
             try: png=Path('/run/firefly-epd/screen.png').read_bytes()
             except OSError: return self.send(404,{})
             return self.send(200,png,'image/png')
+        if self.path=='/photos':
+            if not self.auth(): return
+            try: current=Path('/run/firefly-epd/current').read_text().strip()
+            except OSError: current=''
+            return self.send(200,dict(items=photos(),current=current))
+        if self.path.startswith('/photo/'):
+            if not self.auth(): return
+            name=self.path[7:]
+            if not PHOTO_RE.match(name): return self.send(400,{})
+            target=folder/name
+            try: raw=target.read_bytes()
+            except OSError: return self.send(404,{})
+            return self.send(200,raw,'application/octet-stream')
+        if self.path=='/sensor-history':
+            if self.auth(): self.send(200,dict(items=sensor_history()))
+            return
         if self.path=='/music':
             if self.auth(): self.send(200,music())
             return
@@ -333,21 +483,42 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200,(static/filename).read_bytes(),mime)
     def do_POST(self):
         global cache_time
-        if self.path not in ('/route','/code','/volume','/pairing','/display','/led'): return self.send(404,{})
+        allowed=('/route','/code','/volume','/control','/pairing','/bt/device','/display','/photo/delete','/led')
+        if self.path not in allowed: return self.send(404,{})
         if not self.auth(): return
-        if self.headers.get('Origin')!='http://'+self.headers.get('Host',''): return self.send(403,{})
+        if not self.valid_origin(): return self.send(403,{})
         try:
             size=int(self.headers.get('Content-Length',0))
             if not 0<size<(132000 if self.path=='/display' else 512): raise ValueError
             obj=json.loads(self.rfile.read(size))
             with lock:
                 if not self.auth(): return
+                if self.path=='/photo/delete':
+                    name=obj.get('name','')
+                    if not isinstance(name,str) or not PHOTO_RE.match(name): raise ValueError
+                    target=folder/name
+                    if not target.is_file(): return self.send(404,{})
+                    target.unlink()
+                    settings=folder/'display.json'
+                    cfg=json.loads(settings.read_text()) if settings.exists() else {}
+                    if isinstance(cfg.get('order'),list):
+                        cfg['order']=[x for x in cfg['order'] if x!=name]
+                        if cfg.get('start')==name:
+                            cfg['start']=cfg['order'][0] if cfg['order'] else ''
+                        write_json(settings,cfg)
+                    return self.send(200,dict(items=photos(),display=album_status(cfg)))
                 if self.path=='/display':
                     import urllib.request,urllib.parse,base64
                     if not isinstance(obj,dict): raise ValueError
+                    settings=folder/'display.json'
+                    saved=json.loads(settings.read_text()) if settings.exists() else {}
+                    q_start=obj.get('quietStart',saved.get('quietStart',''))
+                    q_end=obj.get('quietEnd',saved.get('quietEnd',''))
+                    if not isinstance(q_start,str) or not isinstance(q_end,str): raise ValueError
+                    if (q_start and not TIME_RE.match(q_start)) or (q_end and not TIME_RE.match(q_end)): raise ValueError
+                    auto_np=bool(obj.get('autoNowPlaying',saved.get('autoNowPlaying',False)))
                     if obj.get('mode')=='photo':
-                        settings=folder/'display.json'
-                        cfg=json.loads(settings.read_text()) if settings.exists() else {}
+                        cfg=saved.copy()
                         items=photos()
                         if obj.get('frame'):
                             import hashlib
@@ -374,31 +545,24 @@ class Handler(BaseHTTPRequestHandler):
                         if sorted(order)!=sorted(items) or action=='shuffle' or (period and not cfg.get('period')):
                             order=items.copy()
                             if period or action=='shuffle':secrets.SystemRandom().shuffle(order)
-                        try: current=Path('/run/firefly-epd/current').read_text()
+                        try: current=Path('/run/firefly-epd/current').read_text().strip()
                         except OSError: current=''
                         start=obj.get('start') or current
                         if start not in order:start=order[0]
                         if action in ('prev','next','shuffle'):
                             start=order[(order.index(start)+(-1 if action=='prev' else 1))%len(order)]
-                        cfg.update(mode='photo',revision=time.time(),order=order,start=start,period=period)
-                        tmp=folder/'display.next'
-                        tmp.write_text(json.dumps(cfg))
-                        tmp.replace(settings)
+                        cfg.update(mode='photo',revision=time.time(),order=order,start=start,period=period,quietStart=q_start,quietEnd=q_end,autoNowPlaying=auto_np)
+                        write_json(settings,cfg)
                         return self.send(200,album_status(cfg))
-                    if obj.get('mode')=='history':
-                        settings=folder/'display.json'
-                        cfg=json.loads(settings.read_text()) if settings.exists() else {}
-                        cfg.update(mode='history',revision=time.time())
-                        temp=folder/'display.next'
-                        temp.write_text(json.dumps(cfg))
-                        temp.replace(settings)
+                    if obj.get('mode') in ('history','nowplaying','sensor'):
+                        cfg=saved.copy()
+                        cfg.update(mode=obj['mode'],revision=time.time(),quietStart=q_start,quietEnd=q_end,autoNowPlaying=auto_np)
+                        write_json(settings,cfg)
                         return self.send(200,album_status(cfg))
                     if not isinstance(obj.get('city'),str):raise ValueError
                     city=obj['city'].strip()
                     if obj['mode'] not in ('calendar','weather','alternate') or len(city)>30: raise ValueError
-                    cfg=dict(mode=obj['mode'],city=city,revision=time.time())
-                    previous=folder/'display.json'
-                    saved=json.loads(previous.read_text()) if previous.exists() else {}
+                    cfg=dict(mode=obj['mode'],city=city,revision=time.time(),quietStart=q_start,quietEnd=q_end,autoNowPlaying=auto_np)
                     if cfg['mode']=='alternate':
                         items=photos()
                         cfg['order']=saved.get('order') if sorted(saved.get('order',[]))==sorted(items) and items else items
@@ -421,10 +585,8 @@ class Handler(BaseHTTPRequestHandler):
                             cfg.update(lat=place['latitude'],lon=place['longitude'],place=place.get('admin1','')+' '+place['name'])
                         except (OSError,KeyError,ValueError,IndexError):return self.send(422,{})
                     elif cfg['mode']!='calendar':raise ValueError
-                    tmp=folder/'display.next'
-                    tmp.write_text(json.dumps(cfg))
-                    tmp.replace(folder/'display.json')
-                    return self.send(200,cfg)
+                    write_json(settings,cfg)
+                    return self.send(200,album_status(cfg))
                 if self.path=='/led':
                     if type(obj['enable'])!=bool: raise ValueError
                     try: actual=set_led(obj['enable'])
@@ -434,9 +596,17 @@ class Handler(BaseHTTPRequestHandler):
                     if type(obj['enable'])!=bool: raise ValueError
                     state=pairing(obj['enable'])
                     return self.send(200 if state==obj['enable'] else 503,{'pairing':state})
+                if self.path=='/bt/device':
+                    ok=bt_device_action(obj.get('path',''),obj.get('action',''))
+                    return self.send(200 if ok else 503,{'btDevices':bt_devices()})
+                if self.path=='/control':
+                    ok=control(obj.get('source',''),obj.get('action',''))
+                    if ok:
+                        with music_lock: cache_time=0
+                    return self.send(200 if ok else 503,{'ok':ok})
                 if self.path=='/volume':
                     source,value=obj['source'],obj['volume']
-                    if source not in ('airplay','dlna') or type(value)!=int or not 0<=value<=100: raise ValueError
+                    if source not in ('airplay','dlna','bluetooth') or type(value)!=int or not 0<=value<=100: raise ValueError
                     with music_lock:
                         cache_time=0
                         try: actual=level(source,value)

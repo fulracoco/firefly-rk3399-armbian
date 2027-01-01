@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# USB DAC 热插拔自动回退/恢复脚本（由 99-firefly-audio.rules 调用）
+# 拔出 USB 声卡时自动将受影响的音频路由回退到板载 rockchiprt5640c,0，
+# 重新插回同一声卡时自动恢复原路由。
+
+ACTION="${1:-check}"
+STATE_DIR="/var/lib/firefly-panel"
+FALLBACK_OUTPUT="plughw:rockchiprt5640c,0"
+
+[[ -d "$STATE_DIR" ]] || exit 0
+
+card_online() {
+  local target="$1"
+  local f
+  for f in /proc/asound/card*/id; do
+    [[ -r "$f" ]] || continue
+    if [[ "$(cat "$f" 2>/dev/null)" == "$target" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+write_route() {
+  local src="$1"
+  local val="$2"
+  local tmp="$STATE_DIR/$src.next"
+  printf 'FF_OUTPUT=%s\n' "$val" > "$tmp"
+  chown fireflypanel:fireflypanel "$tmp" 2>/dev/null || true
+  chmod 640 "$tmp"
+  mv -f "$tmp" "$STATE_DIR/$src"
+}
+
+for src in airplay dlna bluetooth; do
+  route_file="$STATE_DIR/$src"
+  saved_file="$STATE_DIR/.usb-fallback-$src"
+  [[ -f "$route_file" ]] || continue
+
+  current="$(sed -n 's/^FF_OUTPUT=//p' "$route_file" | head -n 1)"
+  [[ -n "$current" ]] || continue
+  card="${current#*:}"
+  card="${card%%,*}"
+
+  if [[ "$ACTION" == "remove" || "$ACTION" == "check" ]]; then
+    if [[ "$card" != "rockchiprt5640c" ]] && ! card_online "$card"; then
+      if card_online "rockchiprt5640c"; then
+        printf '%s\n' "$current" > "$saved_file"
+        chown fireflypanel:fireflypanel "$saved_file" 2>/dev/null || true
+        write_route "$src" "$FALLBACK_OUTPUT"
+        logger -t firefly-audio-hotplug "Card '$card' removed; fell back $src to $FALLBACK_OUTPUT"
+      fi
+    fi
+  fi
+
+  if [[ "$ACTION" == "add" && -f "$saved_file" && "$current" == "$FALLBACK_OUTPUT" ]]; then
+    prev="$(head -n 1 "$saved_file")"
+    prev_card="${prev#*:}"
+    prev_card="${prev_card%%,*}"
+    if [[ -n "$prev_card" ]] && card_online "$prev_card"; then
+      write_route "$src" "$prev"
+      rm -f "$saved_file"
+      logger -t firefly-audio-hotplug "Card '$prev_card' restored; switched $src back to $prev"
+    fi
+  fi
+done

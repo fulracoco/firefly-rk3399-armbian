@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# /etc/kernel/postinst.d/zz-firefly-dtb
+# 内核升级后检查基础 DTB 哈希；若与已验证基线一致则自动重新合并定制 DTB，
+# 若基础 DTB 已发生变化则输出警告并拒绝盲目覆盖，避免电源轨错位风险。
+
+BASE_DTB="/boot/dtb/rockchip/rk3399-firefly.dtb"
+OUT_DTB="/boot/dtb/rockchip/rk3399-firefly-wifi50-rt5640.dtb"
+OVERLAY_DIR="/usr/local/share/firefly-dts"
+EXPECTED_SHA256="1777eb48f5ad19821bcc5e37e6fd7cbe36e0f53e3d876dc4284c5a6f741fdab6"
+
+[[ -f "$BASE_DTB" && -d "$OVERLAY_DIR" ]] || exit 0
+command -v fdtoverlay >/dev/null 2>&1 || exit 0
+
+actual_sha="$(sha256sum "$BASE_DTB" | awk '{print $1}')"
+if [[ "$actual_sha" != "$EXPECTED_SHA256" ]]; then
+  echo "[firefly-dtb] WARNING: $BASE_DTB SHA-256 changed ($actual_sha)." >&2
+  echo "[firefly-dtb] Skipping automatic overlay merge. Review PMIC regulator nodes before re-running install.sh --dts." >&2
+  exit 0
+fi
+
+dtbos=()
+for name in firefly-wifi50.dtbo firefly-rt5640-power.dtbo firefly-epd-spi1.dtbo; do
+  [[ -f "$OVERLAY_DIR/$name" ]] && dtbos+=("$OVERLAY_DIR/$name")
+done
+[[ "${#dtbos[@]}" -ge 2 ]] || exit 0
+
+tmp="$(mktemp)"
+trap 'rm -f "$tmp"' EXIT
+fdtoverlay -i "$BASE_DTB" -o "$tmp" "${dtbos[@]}"
+install -m 644 "$tmp" "$OUT_DTB"
+echo "[firefly-dtb] Re-merged $OUT_DTB (${#dtbos[@]} overlays)."

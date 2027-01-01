@@ -1,11 +1,13 @@
 # Firefly RK3399 (初版) · Armbian 音频与墨水屏系统
 
+简体中文 | [English](README.en.md)
+
 本项目整理了 **Firefly RK3399 初版开发板** 在 [ophub/amlogic-s9xxx-armbian](https://github.com/ophub/amlogic-s9xxx-armbian/) 维护的主线内核 Armbian 系统（测试基线 `6.18.66-ophub`）上的完整硬件适配与软件方案，涵盖：
 
-- **设备树（DTS / Overlay）修复**：解决初版板载 Wi-Fi（SDIO0 限频 50 MHz）、RT5640 音频供电与电压域映射（LDO1/LDO7 修正及 HDMI 0.9V 供电指向修正），以及 42-pin 扩展排针 SPI1 墨水屏节点。
+- **设备树（DTS / Overlay）修复**：解决初版板载 Wi-Fi（SDIO0 限频 50 MHz）、RT5640 音频供电与电压域映射（LDO1/LDO7 修正及 HDMI 0.9V 供电指向修正），以及 42-pin 扩展排针 SPI1 墨水屏节点，附带内核升级 DTB 哈希校验钩子。
 - **RT5640 内核驱动修复（DKMS）**：修复 `simple-card` 场景下 MCLK 频率同步与 I2C 上电探测重试问题。
-- **多协议网络音频接收 + Web 控制面板（端口 8787）**：集成 AirPlay（`shairport-sync`）、DLNA（`gmediarender`）和蓝牙 A2DP 接收（`BlueZ` + `BlueALSA`），支持在网页端独立切换三路音频输出设备（板载 RT5640 / HDMI / USB DAC）、采样率与位深格式转换、蓝牙配对开关、状态监控与面板 LED 控制。
-- **7.5 英寸三色墨水屏（GDEY075Z08 / UC8179）+ BME280 环境传感器**：支持天气（实时 + 逐小时 + 六日预报）、农历日历与节气、历史上的今天、全屏三色相框及轮播模式，并可通过 Web 面板远程切换和上传照片。
+- **多协议网络音频接收 + Web 控制面板（端口 8787）**：集成 AirPlay（`shairport-sync`）、DLNA（`gmediarender`）和蓝牙 A2DP 接收（`BlueZ` + `BlueALSA`），支持三路曲目/歌词/音量与播放控制（上一曲/播放暂停/下一曲）、蓝牙配对与已配对设备管理、独立输出声卡与采样率/位深转换、USB DAC 热插拔自动回退与恢复、相册预览与删除、BME280 24 小时环境趋势图、面板 LED 控制及 HTTPS 反向代理访问。
+- **7.5 英寸三色墨水屏（GDEY075Z08 / UC8179）+ BME280 环境传感器**：支持天气（实时 + AQI + 逐小时 + 六日预报 + 断网缓存降级）、农历日历与节气、历史上的今天、「正在播放」音频联动页、24 小时室内温湿度趋势曲线页、全屏三色相框及夜间免打扰静默刷新。
 
 ## 墨水屏实拍/渲染效果
 
@@ -47,6 +49,8 @@ sudo bash install.sh
 sudo bash install.sh --all-audio --code 123456   # DTS/Wi-Fi + RT5640 DKMS + 音频与 Web 面板
 sudo bash install.sh --all --code 123456         # 全部组件（含墨水屏与 SPI1 Overlay）
 sudo bash install.sh --dts --with-spi1 --epd     # 仅设备树（含 SPI1）与墨水屏服务
+sudo bash install.sh --check                     # 一键自检 DTB / 声卡 / 服务 / 墨水屏 / BME280
+sudo bash install.sh --uninstall                 # 卸载已部署服务与脚本
 bash install.sh --all --dry-run                  # 仅预演将执行的命令，不改动系统
 ```
 

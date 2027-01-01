@@ -11,8 +11,10 @@
 - **动态路由与格式转换**：
   - 网页端可分别为三路服务切换输出声卡（板载 `rockchiprt5640c`、HDMI 或 USB DAC），并选择目标采样率（原始 / 44.1k / 48k / 88.2k / 96k / 176.4k / 192k）与位深（`AUTO` / `S16_LE` / `S24_LE` / `S24_3LE` / `S32_LE`）。
   - 通过 `systemd.path` 监听 `/var/lib/firefly-panel/{airplay,dlna,bluetooth}` 文件变更，自动平滑重启对应音频服务。
-- **蓝牙安全配对**：默认关闭可发现与可配对状态，需在面板中手动开启（120 秒超时自动关闭，仅允许音频相关 UUID）。
-- **系统监控与外设管理**：查看 CPU/GPU 温度、负载、内存/磁盘占用、板载 `work` LED 开关，以及控制 7.5 寸墨水屏模式、城市天气和相框照片上传。
+- **蓝牙安全配对与设备管理**：默认关闭可发现与可配对状态，需在面板中手动开启（120 秒超时自动关闭，仅允许音频相关 UUID）；面板支持查看蓝牙曲目、调节音量、播放控制以及断开/移除已配对设备。
+- **三路播放控制与相册管理**：AirPlay、DLNA、蓝牙均支持在网页端执行上一曲 / 播放暂停 / 下一曲；墨水屏相册支持缩略图预览、切换与单张删除。
+- **USB DAC 热插拔自动回退/恢复**：内置 `udev/99-firefly-audio.rules` 与 `scripts/firefly-audio-hotplug`，拔出 USB DAC 时自动将受影响路由回退到板载 `rockchiprt5640c,0`，重新插回后自动恢复原 DAC 路由。
+- **系统监控与外设管理**：查看 CPU/GPU 温度、负载、内存/磁盘占用、BME280 24 小时温湿度曲线、板载 `work` LED 开关，支持 HTTPS 反向代理同源访问。
 
 ## 安装依赖
 
@@ -96,3 +98,11 @@ sudo systemctl enable --now \
 1. 在局域网浏览器打开 `http://<板子IP>:8787`。
 2. 输入你在 `/etc/firefly-panel/code` 中设置的访问码登录（首次登录后可在页面中修改 PIN）。
 3. 若需调整板载耳机/扬声器增益，可使用 `alsamixer` 调好后执行 `sudo alsactl store` 保存。
+
+## 可选进阶音频扩展
+
+当前 ALSA 路由机制（`plughw:` / `ff<rate>_<fmt>:`）可按需扩展以下组件：
+
+- **Spotify Connect**：安装 `librespot` 并将输出设备指向 `plughw:rockchiprt5640c,0` 或指定 USB DAC。
+- **多房间同步播放**：配合 `snapclient`（Snapcast）或 `squeezelite` 接入局域网多房间音频系统。
+- **软件 EQ / 房间声学校准**：在 ALSA 输出链前接入 `CamillaDSP`（使用 `snd-aloop` 环回设备）实现参数均衡与分频。

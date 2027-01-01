@@ -13,6 +13,8 @@ DO_DTS=0
 DO_CODEC=0
 DO_AUDIO=0
 DO_EPD=0
+DO_CHECK=0
+DO_UNINSTALL=0
 WITH_SPI1=0
 FORCE_DTS=0
 DRY_RUN=0
@@ -59,6 +61,8 @@ usage() {
   --epd               编译并安装 7.5" 三色墨水屏驱动 (epd-test) 与 BME280 显示服务
   --all-audio         等同于 --dts --codec --audio（完整音频系统，不含墨水屏）
   --all               等同于 --dts --with-spi1 --codec --audio --epd（全部组件）
+  --check             一键自检硬件、DTB、RT5640 声卡、音频服务、墨水屏与传感器状态
+  --uninstall         卸载已部署的服务、脚本与配置（保留访问码与相册数据，除非手动确认）
 
 附加参数:
   --code <PIN>        指定首次安装时 /etc/firefly-panel/code 的访问码（若已存在则不覆盖）
@@ -108,12 +112,14 @@ interactive_menu() {
   4) 完整安装（仅音频系统）    [DTS/Wi-Fi + RT5640 + Web 音频面板]
   5) 完整安装（全部组件）      [DTS/Wi-Fi(含SPI1) + RT5640 + 音频面板 + 墨水屏]
   6) 自定义选择模块
+  7) 一键系统与硬件自检        [检查 DTB / 声卡 / 服务 / 墨水屏 / BME280]
+  8) 卸载已安装组件
   0) 退出
 ------------------------------------------------------------
 EOF
 
   local choice=""
-  read -r -p "请输入选项编号 [0-6]: " choice
+  read -r -p "请输入选项编号 [0-8]: " choice
   case "$choice" in
     1)
       DO_DTS=1; DO_CODEC=1
@@ -144,6 +150,14 @@ EOF
       confirm "编译安装 RT5640 内核驱动（DKMS）？" && DO_CODEC=1 || true
       confirm "安装 Web 控制面板与 AirPlay / DLNA / 蓝牙服务？" && DO_AUDIO=1 || true
       confirm "安装 7.5\" 三色墨水屏驱动与 BME280 显示服务？" && DO_EPD=1 || true
+      ;;
+    7)
+      DO_CHECK=1
+      return
+      ;;
+    8)
+      DO_UNINSTALL=1
+      return
       ;;
     0)
       info "已取消安装。"
@@ -215,9 +229,13 @@ install_dts() {
   done
 
   run_cmd fdtoverlay -i "$BASE_DTB" -o "$tmpdir/merged.dtb" "${dtbos[@]}"
-  run_cmd install -d "$(dirname "$OUT_DTB")"
+  run_cmd install -d "$(dirname "$OUT_DTB")" /usr/local/share/firefly-dts /etc/kernel/postinst.d
   run_cmd install -m 644 "$tmpdir/merged.dtb" "$OUT_DTB"
-  ok "已生成合并设备树: $OUT_DTB（包含: ${overlays[*]}）"
+  for name in "${overlays[@]}"; do
+    run_cmd install -m 644 "$tmpdir/$name.dtbo" "/usr/local/share/firefly-dts/$name.dtbo"
+  done
+  run_cmd install -m 755 "$SCRIPT_DIR/dts/kernel-postinst-firefly-dtb" /etc/kernel/postinst.d/zz-firefly-dtb
+  ok "已生成合并设备树: $OUT_DTB（包含: ${overlays[*]}），并已安装内核升级校验钩子。"
 
   warn "请检查 /boot/extlinux/extlinux.conf，确保启动项指向新的 FDT 路径（例如 /dtb/rockchip/$(basename "$OUT_DTB")），并保留原版启动项用于回退。参考 boot-templates/extlinux.conf.example。"
 }
@@ -306,8 +324,13 @@ install_audio() {
   run_cmd chown -R fireflypanel:fireflypanel /var/lib/firefly-panel
 
   # 面板程序与前端资源
-  run_cmd install -d /usr/local/lib/firefly-panel
+  run_cmd install -d /usr/local/lib/firefly-panel /etc/udev/rules.d
   run_cmd cp -a "$SCRIPT_DIR/panel/src/." /usr/local/lib/firefly-panel/
+  run_cmd install -m 755 "$SCRIPT_DIR/panel/scripts/firefly-audio-hotplug" /usr/local/lib/firefly-panel/firefly-audio-hotplug
+  run_cmd install -m 644 "$SCRIPT_DIR/panel/udev/99-firefly-audio.rules" /etc/udev/rules.d/99-firefly-audio.rules
+  if [[ "$DRY_RUN" -eq 0 ]] && command -v udevadm >/dev/null 2>&1; then
+    udevadm control --reload-rules || true
+  fi
 
   # ALSA 配置与混音器状态
   run_cmd install -d /etc/alsa/conf.d /var/lib/alsa
@@ -402,6 +425,110 @@ install_epd() {
   info "如需单独测试硬件接线，可执行: sudo epd-test --check / sudo epd-test --test / sudo i2cdetect -y 4"
 }
 
+run_diagnostics() {
+  info "=== Firefly RK3399 系统与硬件一键自检 ==="
+  printf '\n[1] 内核与设备树\n'
+  printf '  内核版本: %s\n' "$(uname -r)"
+  if [[ -r /sys/firmware/devicetree/base/i2c@ff3c0000/pmic@1b/regulators/LDO_REG7/regulator-name ]]; then
+    printf '  PMIC LDO7: %s\n' "$(tr -d '\0' < /sys/firmware/devicetree/base/i2c@ff3c0000/pmic@1b/regulators/LDO_REG7/regulator-name)"
+  else
+    warn "  未读取到 PMIC LDO7 节点（可能非 Firefly RK3399 或未启用新 DTB）"
+  fi
+  if [[ -d /sys/firmware/devicetree/base/spi@ff1d0000/display@0 ]]; then
+    ok "  SPI1 墨水屏节点: 已启用 (/dev/spidev1.0: $( [[ -c /dev/spidev1.0 ]] && echo 存在 || echo 未绑定 ))"
+  else
+    info "  SPI1 墨水屏节点: 未启用（epd-test 将使用 GPIO bit-bang 模式）"
+  fi
+
+  printf '\n[2] 音频驱动与声卡\n'
+  if modinfo snd-soc-rt5640 >/dev/null 2>&1; then
+    printf '  rt5640 模块: %s\n' "$(modinfo -n snd-soc-rt5640 2>/dev/null || echo unknown)"
+  else
+    warn "  未找到 snd-soc-rt5640 模块"
+  fi
+  if command -v aplay >/dev/null 2>&1; then
+    aplay -l 2>/dev/null | sed 's/^/  /' || warn "  未检测到可用 ALSA 播放设备"
+  fi
+
+  printf '\n[3] 系统服务状态\n'
+  local svc
+  for svc in firefly-panel shairport-sync gmediarender bluealsa bluealsa-aplay firefly-bt firefly-epd; do
+    if systemctl is-active --quiet "$svc.service" 2>/dev/null; then
+      ok "  $svc.service: active"
+    elif systemctl list-unit-files "$svc.service" >/dev/null 2>&1; then
+      warn "  $svc.service: $(systemctl is-active "$svc.service" 2>/dev/null || echo inactive)"
+    else
+      info "  $svc.service: 未安装"
+    fi
+  done
+
+  printf '\n[4] 面板端口与外设\n'
+  if ss -tln 2>/dev/null | grep -q ':8787 '; then
+    ok "  Web 面板端口 8787: 监听中"
+  else
+    warn "  Web 面板端口 8787: 未监听"
+  fi
+  if [[ -c /dev/i2c-4 ]]; then
+    if command -v i2cdetect >/dev/null 2>&1 && i2cdetect -y 4 2>/dev/null | grep -q ' 76 '; then
+      ok "  BME280 (/dev/i2c-4 @ 0x76): 已检测到"
+    else
+      info "  /dev/i2c-4 存在，但未扫到 0x76（可能未接 BME280 或未安装 i2c-tools）"
+    fi
+  fi
+  if [[ -x /usr/local/bin/epd-test ]]; then
+    info "  epd-test GPIO 检查:"
+    /usr/local/bin/epd-test --check 2>&1 | sed 's/^/    /' || true
+  fi
+}
+
+run_uninstall() {
+  warn "即将卸载 Firefly Audio / EPD systemd 服务、程序文件、udev 规则与内核钩子。"
+  if ! confirm "确认继续卸载？"; then
+    info "已取消卸载。"
+    exit 0
+  fi
+
+  local units=(
+    firefly-panel.service firefly-bt.service
+    firefly-airplay.path firefly-airplay.service
+    firefly-dlna.path firefly-dlna.service
+    firefly-bluetooth.path firefly-bluetooth.service
+    firefly-led.path firefly-led.service firefly-led.timer
+    firefly-epd.service firefly-epd-spi.service
+  )
+  local u
+  for u in "${units[@]}"; do
+    run_cmd systemctl disable --now "$u" 2>/dev/null || true
+    run_cmd rm -f "/etc/systemd/system/$u"
+  done
+  run_cmd rm -rf \
+    /etc/systemd/system/bluealsa.service.d/receiver.conf \
+    /etc/systemd/system/bluealsa-aplay.service.d/player.conf \
+    /etc/systemd/system/gmediarender.service.d/zzzz-panel.conf \
+    /etc/systemd/system/shairport-sync.service.d/zzzz-panel.conf \
+    /etc/systemd/system/firefly-epd.service.d/spi1.conf \
+    /usr/local/lib/firefly-panel \
+    /usr/local/lib/firefly-epd \
+    /usr/local/bin/epd-test \
+    /usr/local/share/firefly-dts \
+    /etc/udev/rules.d/99-firefly-audio.rules \
+    /etc/kernel/postinst.d/zz-firefly-dtb \
+    /etc/alsa/conf.d/96-firefly.conf
+
+  run_cmd systemctl daemon-reload
+  if [[ "$DRY_RUN" -eq 0 ]] && command -v udevadm >/dev/null 2>&1; then
+    udevadm control --reload-rules || true
+  fi
+
+  if confirm "是否一并卸载 RT5640 DKMS 驱动模块 (firefly-rt5640/1.0)？"; then
+    run_cmd dkms remove -m firefly-rt5640 -v 1.0 --all || true
+    run_cmd rm -rf /usr/src/firefly-rt5640-1.0
+    run_cmd depmod -a
+  fi
+
+  ok "卸载完成。/etc/firefly-panel/code、/var/lib/firefly-panel 与 /boot/dtb 下的文件已保留，如需彻底清理请手动删除。"
+}
+
 parse_args() {
   if [[ $# -eq 0 ]]; then
     interactive_menu
@@ -417,6 +544,8 @@ parse_args() {
       --epd)        DO_EPD=1 ;;
       --all-audio)  DO_DTS=1; DO_CODEC=1; DO_AUDIO=1 ;;
       --all)        DO_DTS=1; WITH_SPI1=1; DO_CODEC=1; DO_AUDIO=1; DO_EPD=1 ;;
+      --check)      DO_CHECK=1 ;;
+      --uninstall)  DO_UNINSTALL=1 ;;
       --force-dts)  FORCE_DTS=1 ;;
       --dry-run)    DRY_RUN=1 ;;
       -y|--yes)     ASSUME_YES=1 ;;
@@ -448,14 +577,22 @@ parse_args() {
     shift
   done
 
-  if [[ "$DO_DTS$DO_CODEC$DO_AUDIO$DO_EPD" == "0000" ]]; then
+  if [[ "$DO_DTS$DO_CODEC$DO_AUDIO$DO_EPD$DO_CHECK$DO_UNINSTALL" == "000000" ]]; then
     interactive_menu
   fi
 }
 
 main() {
   parse_args "$@"
+  if [[ "$DO_CHECK" -eq 1 ]]; then
+    run_diagnostics
+    exit 0
+  fi
   check_root
+  if [[ "$DO_UNINSTALL" -eq 1 ]]; then
+    run_uninstall
+    exit 0
+  fi
 
   info "本次将执行的安装模块:"
   [[ "$DO_DTS"   -eq 1 ]] && info "  - DTS / Wi-Fi 参数（含 SPI1 Overlay: $([[ "$WITH_SPI1" -eq 1 ]] && echo 是 || echo 否)）"

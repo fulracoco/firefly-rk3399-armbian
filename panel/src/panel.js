@@ -72,6 +72,10 @@ const bt=document.createElement('div')
 bt.className='line pairing'
 bt.innerHTML='<div>Firefly Audio <span></span></div><button></button>'
 views.bluetooth.select.parentElement.append(bt)
+const btList=document.createElement('div')
+btList.className='bt-list'
+btList.hidden=true
+views.bluetooth.select.parentElement.append(btList)
 const pair=bt.querySelector('button')
 let changing=false
 pair.onclick=async()=>{
@@ -84,9 +88,52 @@ pair.onclick=async()=>{
  }catch{message('蓝牙配对设置失败，请刷新重试',true)}
  finally{changing=false;render()}
 }
+async function btAction(path,action){
+ try{
+  const r=await fetch('/bt/device',{method:'POST',headers:{'X-Panel-Key':pin,'Content-Type':'application/json'},body:JSON.stringify({path,action}),signal:AbortSignal.timeout(8000)})
+  if(!r.ok)throw Error()
+  data.btDevices=(await r.json()).btDevices||[]
+  render()
+  message(action==='remove'?'已移除配对设备':'已断开蓝牙连接')
+ }catch{message('蓝牙设备操作失败',true)}
+}
+function renderBtDevices(list){
+ btList.replaceChildren()
+ btList.hidden=!list?.length
+ if(!list?.length)return
+ for(const d of list){
+  const item=document.createElement('div')
+  item.className='bt-item'
+  const info=document.createElement('div')
+  info.textContent=d.name
+  const tag=document.createElement('small')
+  tag.textContent=d.connected?'已连接':'已配对'
+  if(d.connected)tag.style.color='#106950'
+  info.append(tag)
+  const ops=document.createElement('div')
+  ops.className='bt-ops'
+  if(d.connected){
+   const disc=document.createElement('button')
+   disc.type='button'
+   disc.textContent='断开'
+   disc.onclick=()=>btAction(d.path,'disconnect')
+   ops.append(disc)
+  }
+  const rem=document.createElement('button')
+  rem.type='button'
+  rem.textContent='移除'
+  rem.onclick=()=>{if(confirm('确定移除已配对设备 '+d.name+'？'))btAction(d.path,'remove')}
+  ops.append(rem)
+  item.append(info,ops)
+  btList.append(item)
+ }
+}
 const screenBox=document.createElement('form')
 screenBox.className='deck'
-screenBox.innerHTML='<div class="line"><strong>墨水屏</strong><span id="epState"></span></div><div class="params"><label>显示页面<select id="pageMode"><option value="calendar">日历</option><option value="history">历史上的今天</option><option value="photo">全屏照片</option><option value="weather">天气</option><option value="alternate">天气 → 日历 → 历史上的今天 → 照片</option></select></label><label>显示地名<input id="epCity" placeholder="输入所在城市" maxlength="30"></label></div><div class="line"><small id="epPlace"></small><button class="solid">保存并刷新</button></div>'
+screenBox.innerHTML='<div class="line"><strong>墨水屏</strong><span id="epState"></span></div><div class="params"><label>显示页面<select id="pageMode"><option value="calendar">日历</option><option value="history">历史上的今天</option><option value="photo">全屏照片</option><option value="weather">天气</option><option value="nowplaying">正在播放</option><option value="sensor">室内环境曲线</option><option value="alternate">天气 → 日历 → 历史上的今天 → 照片</option></select></label><label>显示地名<input id="epCity" placeholder="输入所在城市" maxlength="30"></label></div><div class="line"><small id="epPlace"></small><button class="solid">保存并刷新</button></div>'
+const quietBox=document.createElement('div')
+quietBox.innerHTML='<div class="params"><label>夜间静默开始（可选）<input id="quietStart" type="time"></label><label>夜间静默结束（可选）<input id="quietEnd" type="time"></label></div><label class="check-row"><input id="autoNP" type="checkbox"> 播放音乐时自动切屏显示「正在播放」</label>'
+screenBox.querySelector('.line:last-child').before(quietBox)
 const geo=document.createElement('label')
 geo.textContent='固定位置（可选，WGS84 经度, 纬度）'
 const coords=document.createElement('input')
@@ -111,6 +158,76 @@ geo.after(photoUi)
 const album=document.createElement('div')
 album.innerHTML='<div class="params"><label>随机轮播<select id="epPeriod"><option value="0">关闭</option>'+[5,10,15,30,60,120].map(n=>'<option value="'+n+'">每 '+n+' 分钟</option>').join('')+'</select></label><span id="epCount"></span></div><div class="line"><button type="button" data-move="prev">上一张</button><button type="button" data-move="shuffle">随机一张</button><button type="button" data-move="next">下一张</button></div>'
 photoUi.prepend(album)
+const albumMgr=document.createElement('details')
+albumMgr.id='albumManage'
+albumMgr.innerHTML='<summary>管理已上传照片（查看 / 删除）</summary><div class="album-grid" id="albumGrid"></div>'
+photoUi.append(albumMgr)
+function decodeBinToCanvas(raw,cvs){
+ cvs.width=200;cvs.height=120
+ const c=cvs.getContext('2d'),img=c.createImageData(200,120),d=img.data
+ for(let y=0;y<120;y++){
+  const sy=y*4
+  for(let x=0;x<200;x++){
+   const sx=x*4,bit=sy*800+sx,idx=bit>>3,mask=128>>(bit&7)
+   const bw=raw[idx]&mask,red=raw[48000+idx]&mask
+   const k=(y*200+x)*4
+   if(!bw){d[k]=d[k+1]=d[k+2]=0}
+   else if(!red){d[k]=210;d[k+1]=d[k+2]=0}
+   else{d[k]=d[k+1]=d[k+2]=255}
+   d[k+3]=255
+  }
+ }
+ c.putImageData(img,0,0)
+}
+async function loadAlbumGrid(){
+ if(!albumMgr.open||!pin)return
+ const grid=el('albumGrid')
+ grid.textContent='加载相册中…'
+ try{
+  const r=await fetch('/photos',{headers:{'X-Panel-Key':pin},signal:AbortSignal.timeout(8000)})
+  if(!r.ok)throw Error()
+  const {items,current}=await r.json()
+  grid.replaceChildren()
+  if(!items.length){grid.textContent='暂无已上传照片';return}
+  for(const name of items){
+   const card=document.createElement('div')
+   card.className='album-card'+(name===current?' active':'')
+   const cvs=document.createElement('canvas')
+   const ops=document.createElement('div')
+   ops.className='card-ops'
+   const showBtn=document.createElement('button')
+   showBtn.type='button';showBtn.textContent='显示'
+   showBtn.onclick=async()=>{
+    try{
+     data.display=await photoRequest({action:'play',start:name,period:Number(el('epPeriod').value)})
+     pending=Date.now()+6000;render();message('已切换照片，刷新约需 30 秒')
+    }catch(e){message(e.message,true)}
+   }
+   const delBtn=document.createElement('button')
+   delBtn.type='button';delBtn.className='danger';delBtn.textContent='删除'
+   delBtn.onclick=async()=>{
+    if(!confirm('确定删除这张照片？'))return
+    try{
+     const dr=await fetch('/photo/delete',{method:'POST',headers:{'X-Panel-Key':pin,'Content-Type':'application/json'},body:JSON.stringify({name}),signal:AbortSignal.timeout(8000)})
+     if(!dr.ok)throw Error()
+     const res=await dr.json()
+     data.display=res.display
+     card.remove()
+     render()
+     message('已删除照片')
+    }catch{message('删除失败',true)}
+   }
+   ops.append(showBtn,delBtn)
+   card.append(cvs,ops)
+   grid.append(card)
+   fetch('/photo/'+encodeURIComponent(name),{headers:{'X-Panel-Key':pin},signal:AbortSignal.timeout(8000)})
+    .then(res=>res.ok?res.arrayBuffer():null)
+    .then(buf=>{if(buf&&buf.byteLength===96000)decodeBinToCanvas(new Uint8Array(buf),cvs)})
+    .catch(()=>{})
+  }
+ }catch{grid.textContent='无法加载相册列表'}
+}
+albumMgr.ontoggle=loadAlbumGrid
 let uploading=false
 async function photoRequest(body){
  const r=await fetch('/display',{method:'POST',headers:{'X-Panel-Key':pin,'Content-Type':'application/json'},body:JSON.stringify({mode:'photo',...body}),signal:AbortSignal.timeout(20000)})
@@ -339,7 +456,7 @@ screenBox.onsubmit=async e=>{
  if(['weather','alternate'].includes(mode)&&!city&&!coords.value.trim())return message('请先输入天气城市',true)
  posting=btn.disabled=true
  try{
-  const response=await fetch('/display',{method:'POST',headers:{'X-Panel-Key':pin,'Content-Type':'application/json'},body:JSON.stringify(isPhoto()?{mode,frame:encoded}:{mode,city,lonlat:coords.value.trim(),weatherMin:Number(el('weatherMin').value)||30,calendarMin:Number(el('calendarMin').value)||30,historyMin:Number(el('historyMin').value)||30,photoMin:Number(el('photoMin').value)||30})})
+  const response=await fetch('/display',{method:'POST',headers:{'X-Panel-Key':pin,'Content-Type':'application/json'},body:JSON.stringify(isPhoto()?{mode,frame:encoded,quietStart:el('quietStart').value,quietEnd:el('quietEnd').value,autoNowPlaying:el('autoNP').checked}:{mode,city,lonlat:coords.value.trim(),weatherMin:Number(el('weatherMin').value)||30,calendarMin:Number(el('calendarMin').value)||30,historyMin:Number(el('historyMin').value)||30,photoMin:Number(el('photoMin').value)||30,quietStart:el('quietStart').value,quietEnd:el('quietEnd').value,autoNowPlaying:el('autoNP').checked})})
   if(isPhoto()&&!response.ok)return message('请先选择有效图片再保存',true)
   if(response.status===400)return message('请检查经度和纬度，按经度、纬度顺序填写',true)
   if(!response.ok)throw Error()
@@ -426,6 +543,28 @@ const ledRow=document.createElement('div')
 ledRow.className='line pairing'
 ledRow.innerHTML='<strong>板载 LED</strong><button type="button" role="switch" aria-label="板载 LED" disabled>读取中</button>'
 health.append(ledRow)
+const sensorChart=document.createElement('div')
+sensorChart.className='sensor-chart'
+sensorChart.hidden=true
+sensorChart.innerHTML='<div class="sensor-legend"><span>24 小时室内环境趋势（BME280）</span><span id="sensorSummary"></span></div><svg viewBox="0 0 600 110" preserveAspectRatio="none"></svg>'
+health.append(sensorChart)
+async function loadSensorHistory(){
+ if(!pin||el('panel').hidden)return
+ try{
+  const r=await fetch('/sensor-history',{headers:{'X-Panel-Key':pin},signal:AbortSignal.timeout(6000)})
+  if(!r.ok)return
+  const {items}=await r.json()
+  if(!items||items.length<2){sensorChart.hidden=true;return}
+  sensorChart.hidden=false
+  const temps=items.map(x=>x.temp),hums=items.map(x=>x.hum)
+  const tMin=Math.min(...temps),tMax=Math.max(...temps),tSpan=Math.max(1,tMax-tMin)
+  const hMin=Math.min(...hums),hMax=Math.max(...hums),hSpan=Math.max(5,hMax-hMin)
+  const pts=(arr,lo,span)=>arr.map((v,i)=>`${(i*600/(arr.length-1)).toFixed(1)},${(100-((v-lo)/span)*86).toFixed(1)}`).join(' ')
+  const last=items[items.length-1]
+  el('sensorSummary').textContent=`温度 ${tMin.toFixed(1)}~${tMax.toFixed(1)}°C（当前 ${last.temp.toFixed(1)}°C） · 湿度 ${Math.round(hMin)}~${Math.round(hMax)}%（当前 ${Math.round(last.hum)}%）`
+  sensorChart.querySelector('svg').innerHTML=`<polyline fill="none" stroke="#c8432b" stroke-width="2.2" points="${pts(temps,tMin,tSpan)}"/><polyline fill="none" stroke="#2c6eb5" stroke-width="2" stroke-dasharray="4 3" points="${pts(hums,hMin,hSpan)}"/>`
+ }catch{}
+}
 const ledButton=ledRow.querySelector('button')
 let ledBusy=false
 function showLed(value){
@@ -473,6 +612,9 @@ function render(reset=''){
    coords.value=data.display.lonlat||''
    el('epCity').value=data.display.city||''
    el('pageMode').value=data.display.mode
+   el('quietStart').value=data.display.quietStart||''
+   el('quietEnd').value=data.display.quietEnd||''
+   el('autoNP').checked=!!data.display.autoNowPlaying
    prepare()
    initialized=true
   }
@@ -497,6 +639,7 @@ function render(reset=''){
  pair.disabled=changing||waiting||data.pairing==null
  pair.innerHTML=icon(data.pairing?'x':'bluetooth-searching')+(data.pairing?'停止配对':'配对 2 分钟')
  bt.querySelector('span').textContent=data.pairing==null?'未就绪':data.pairing?'可被发现':'配对已关闭'
+ renderBtDevices(data.btDevices)
  for(const [k,v] of Object.entries(views)){
   const r=data.routes[k],s=v.select,online=!!data.cards[r.key]
   if(reset===k||!data.cards[s.value]||(!v.dirty&&s.value===v.last)){
@@ -566,7 +709,7 @@ async function load(change,manual=false){
   const first=el('panel').hidden
   el('login').hidden=true
   el('panel').hidden=el('leave').hidden=false
-  if(first||manual)poll()
+  if(first||manual){poll();loadSensorHistory()}
   if(change)message('已应用输出设置 · '+label(change.key))
   else if(manual||el('notice').textContent==='连接失败，请重试')message('')
  }catch(e){message(change?'切换未完成，请刷新确认':'连接失败，请重试',true)}
@@ -603,13 +746,23 @@ el('login').onsubmit=e=>{e.preventDefault();pin=el('code').value.trim();load(nul
 el('refresh').onclick=()=>load(null,true)
 setInterval(()=>{if(!el('panel').hidden&&!document.hidden)load()},5000)
 const decks={}
-for(const [id,name] of [['airplay','AirPlay'],['dlna','DLNA']]){
+for(const [id,name,sym] of [['airplay','AirPlay','airplay'],['dlna','DLNA','cast'],['bluetooth','蓝牙','bluetooth']]){
  const box=document.createElement('section')
  box.className='deck'
- box.innerHTML='<div class="line"><strong>'+icon(id==='airplay'?'airplay':'cast')+name+'</strong><span class="state"></span></div><div class="song"></div><div class="by"></div><div class="timing"><time></time><progress></progress><time></time></div><div class="words" tabindex="0"></div><div class="actions"><span></span><button title="导入本地 LRC 或 TXT" aria-label="导入歌词">'+icon('upload')+'导入歌词</button><button title="移除本地歌词">移除</button><input type="file" hidden accept=".lrc,.txt"></div>'
+ box.innerHTML='<div class="line"><strong>'+icon(sym)+name+'</strong><span class="state"></span></div><div class="song"></div><div class="by"></div><div class="timing"><time></time><progress></progress><time></time></div><div class="transport"><button type="button" data-act="prev" title="上一曲" aria-label="'+name+' 上一曲">'+icon('skip-back')+'</button><button type="button" data-act="playpause" title="播放/暂停" aria-label="'+name+' 播放或暂停">'+icon('play')+'</button><button type="button" data-act="next" title="下一曲" aria-label="'+name+' 下一曲">'+icon('skip-forward')+'</button></div><div class="words" tabindex="0"></div><div class="actions"><span></span><button title="导入本地 LRC 或 TXT" aria-label="导入歌词">'+icon('upload')+'导入歌词</button><button title="移除本地歌词">移除</button><input type="file" hidden accept=".lrc,.txt"></div>'
  el('tracks').append(box)
- const [pick,clear]=box.querySelectorAll('button'),file=box.querySelector('input')
- const deck=decks[id]={box,clear,key:'',file}
+ const [pick,clear]=box.querySelectorAll('.actions button'),file=box.querySelector('input')
+ const ctrlBtns=[...box.querySelectorAll('.transport button')]
+ for(const cb of ctrlBtns)cb.onclick=async()=>{
+  cb.disabled=true
+  try{
+   const r=await fetch('/control',{method:'POST',headers:{'X-Panel-Key':pin,'Content-Type':'application/json'},body:JSON.stringify({source:id,action:cb.dataset.act}),signal:AbortSignal.timeout(5000)})
+   if(!r.ok)throw Error()
+   setTimeout(poll,400)
+  }catch{message(name+' 播放控制失败',true)}
+  finally{cb.disabled=false}
+ }
+ const deck=decks[id]={box,clear,key:'',file,ctrlBtns}
  const bar=document.createElement('div')
  bar.className='volume'
  bar.innerHTML='<button disabled>'+icon('volume-2')+'</button><button disabled>'+icon('minus')+'</button><input type="range" min="0" max="100" value="0" disabled aria-label="'+name+' 音量"><button disabled>'+icon('plus')+'</button><output>--</output>'
@@ -717,6 +870,9 @@ function draw(d,t){
  b.querySelector('.song').textContent=active?(t.title||'未提供曲名'):t.state==='idle'?'暂无播放':'暂时无法获取状态'
  b.querySelector('.by').textContent=[t.artist,t.album].filter(Boolean).join(' · ')
  b.querySelector('.actions').hidden=!active
+ b.querySelector('.transport').hidden=!active
+ const pp=b.querySelector('.transport button[data-act="playpause"]')
+ if(pp)pp.innerHTML=icon(t.state==='playing'?'pause':'play')
  b.querySelector('.timing').hidden=!active||!(t.duration||t.position)
  b.dataset.state=t.state
  b.classList.toggle('live',active)

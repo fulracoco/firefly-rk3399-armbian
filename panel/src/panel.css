@@ -168,3 +168,28 @@ nav button[aria-pressed=true]{background:#fff;color:#075d4a;box-shadow:0 2px 6px
 #login{margin-top:12vh}
 @media(max-width:820px){.displayPage{grid-template-columns:minmax(0,1fr)}.lastScreen{grid-row:1}#epSettings{grid-row:2}.lastScreen canvas{max-width:480px;margin-inline:auto}}
 @media(max-width:480px){main{padding-top:14px}nav{margin-bottom:14px}.displayPage{gap:12px}#epSettings .params{gap:8px}#epSettings button{padding-inline:9px}.bar{font-size:17px}#epSettings .line:last-child{flex-wrap:wrap}.metrics b{font-size:19px}}
+#tracks{grid-template-columns:repeat(3,minmax(0,1fr))}
+.deck:nth-child(3) strong svg{color:#764ca2}
+@media(max-width:860px){#tracks{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:630px){#tracks{grid-template-columns:minmax(0,1fr)}}
+.transport{display:flex;align-items:center;gap:6px;margin-top:10px}
+.transport button{flex:1;min-height:36px;padding:6px 8px;background:#f4f8f7;border-color:#d6e2de;color:#145646}
+.transport button:hover{background:#e3f1ec}
+.transport svg{width:17px;height:17px}
+.bt-list{grid-column:1/-1;display:grid;gap:8px;margin-top:4px}
+.bt-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;background:#f7faf9;border:1px solid #e2eae7;border-radius:8px;font-size:14px}
+.bt-item small{color:#566b67;border:0;padding:0;margin-left:8px}
+.bt-item .bt-ops{display:flex;gap:6px}
+.bt-item button{min-height:34px;padding:4px 10px;font-size:13px}
+.album-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px;margin:10px 0}
+.album-card{border:1px solid #d7e2de;border-radius:8px;padding:6px;background:#f9fbfa;display:grid;gap:6px}
+.album-card.active{border-color:#106950;box-shadow:0 0 0 2px #10695022}
+.album-card canvas{width:100%;height:auto;margin:0;border:1px solid #d0dcd8;border-radius:4px}
+.album-card .card-ops{display:flex;gap:4px}
+.album-card button{flex:1;min-height:30px;padding:3px 6px;font-size:12px}
+.album-card button.danger{color:#a23921;border-color:#e5c3bc}
+.check-row{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:500;margin:10px 0;cursor:pointer}
+.check-row input{width:auto;min-height:auto;accent-color:#106950}
+.sensor-chart{margin-top:14px;border-top:1px solid #edf1f1;padding-top:12px}
+.sensor-chart svg{width:100%;height:110px;display:block;stroke:none;fill:none}
+.sensor-legend{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:12px;color:#526762;margin-bottom:6px}
